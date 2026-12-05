@@ -9,6 +9,8 @@ function SoldierSuggestions() {
   const navigate = useNavigate();
   const location = useLocation();
   const [inputId, setInputId] = useState('');
+  const [inputCode, setInputCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -37,8 +39,8 @@ function SoldierSuggestions() {
     navigate(location.pathname, { replace: true, state: null });
   }, [location.pathname, location.state, navigate]);
 
-  // מאתר את כל ההצעות של החייל לפי תעודת זהות ושומר אותן למסך.
-  const handleSearch = async () => {
+  // שולח קוד אימות חד-פעמי לכתובת הדוא"ל שנשמרה בהצעה (הכתובת לא מוצגת למשתמש).
+  const handleRequestCode = async () => {
     if (inputId.length !== 9) {
       setToast({ message: 'נא להזין תעודת זהות תקינה (9 ספרות).', tone: 'error' });
       return;
@@ -46,18 +48,54 @@ function SoldierSuggestions() {
 
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/suggestions`);
+      const res = await fetch(`${API_BASE_URL}/suggestions/otp/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idNumber: inputId })
+      });
+
       if (res.ok) {
-        const allData = await res.json();
-
-        // מסנן רק את ההצעות של החייל שהזין תעודת זהות.
-        const myData = allData.filter((s) => {
-          const savedId = s.soldier?.idNumber || s.soldier?.personalNumber || '';
-          return savedId.toString() === inputId.toString();
+        setCodeSent(true);
+        setToast({
+          message: 'אם קיימות הצעות עבור תעודת הזהות, נשלח קוד אימות לכתובת הדוא"ל שהוזנה בהגשה. הקוד תקף ל-10 דקות. לא התקבל קוד? פנה למנהל המערכת דרך מסך הבית.',
+          tone: 'success'
         });
+      } else if (res.status === 429) {
+        setToast({ message: 'יותר מדי ניסיונות. נא לנסות שוב מאוחר יותר.', tone: 'error' });
+      } else {
+        setToast({ message: 'הנתונים שהוזנו אינם תקינים.', tone: 'error' });
+      }
+    } catch (error) {
+      console.error('Error:', error);
+      setToast({ message: 'לא הצלחנו לשלוח קוד כרגע.', tone: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  };
 
-        setSuggestions(myData);
+  // מאמת את הקוד ומחזיר רק את ההצעות שהוגשו עם אותה כתובת דוא"ל.
+  const handleSearch = async () => {
+    if (inputId.length !== 9 || inputCode.length !== 6) {
+      setToast({ message: 'נא להזין תעודת זהות וקוד אימות בן 6 ספרות.', tone: 'error' });
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/suggestions/otp/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idNumber: inputId, code: inputCode })
+      });
+      if (res.ok) {
+        const myData = await res.json();
+        setSuggestions(Array.isArray(myData) ? myData : []);
         setHasSearched(true);
+        setInputCode('');
+      } else if (res.status === 429) {
+        setToast({ message: 'יותר מדי ניסיונות שגויים. נא לבקש קוד חדש.', tone: 'error' });
+      } else {
+        setToast({ message: 'הקוד שגוי או שפג תוקפו.', tone: 'error' });
       }
     } catch (error) {
       console.error('Error:', error);
@@ -178,7 +216,7 @@ function SoldierSuggestions() {
         <section className="lookup-card">
           <div className="lookup-card-text">
             <h3>איתור ההצעות האישיות</h3>
-            <p>הזן תעודת זהות כדי לראות רק את ההצעות שלך ולעקוב אחר השינויים שבוצעו בהן.</p>
+            <p>הזן תעודת זהות, קבל קוד אימות לכתובת הדוא"ל שהוזנה בהגשה, וראה רק את ההצעות שלך.</p>
           </div>
 
           <div className="search-box-row">
@@ -186,11 +224,31 @@ function SoldierSuggestions() {
               type="number"
               placeholder="תעודת זהות (9 ספרות)"
               value={inputId}
-              onChange={(e) => setInputId(e.target.value)}
+              onChange={(e) => {
+                setInputId(e.target.value);
+                setCodeSent(false);
+              }}
             />
-            <button onClick={handleSearch} disabled={loading}>
-              {loading ? 'טוען...' : 'הצג הצעות'}
-            </button>
+            {codeSent ? (
+              <>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="קוד אימות (6 ספרות)"
+                  value={inputCode}
+                  onChange={(e) => setInputCode(e.target.value.replace(/\D/g, ''))}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+                />
+                <button onClick={handleSearch} disabled={loading}>
+                  {loading ? 'טוען...' : 'הצג הצעות'}
+                </button>
+              </>
+            ) : (
+              <button onClick={handleRequestCode} disabled={loading}>
+                {loading ? 'שולח...' : 'שלח קוד אימות'}
+              </button>
+            )}
           </div>
         </section>
 

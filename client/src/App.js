@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Routes, Route, useNavigate } from 'react-router-dom';
 import './styles/App.css';
 
@@ -14,13 +14,44 @@ import AdminLogin from './admin/AdminLogin';
 
 const ProtectedRoute = ({ children }) => {
   const navigate = useNavigate();
-  const isAdmin = localStorage.getItem('isAdmin') === 'true';
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!isAdmin) {
-      navigate('/admin');
-    }
-  }, [isAdmin, navigate]);
+    let active = true;
+
+    const checkSession = async () => {
+      try {
+        const response = await fetch('/api/admin/session', { credentials: 'include' });
+        if (!response.ok) {
+          throw new Error('Unauthorized');
+        }
+
+        const payload = await response.json();
+        if (active) {
+          setIsAdmin(Boolean(payload.authenticated));
+        }
+      } catch (error) {
+        if (active) {
+          setIsAdmin(false);
+          navigate('/admin', { replace: true });
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    checkSession();
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
+
+  if (loading) {
+    return null;
+  }
 
   return isAdmin ? children : null;
 };

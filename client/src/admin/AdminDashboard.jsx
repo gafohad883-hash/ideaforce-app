@@ -6,6 +6,33 @@ import API_BASE_URL from '../config/api';
 import AppToast from '../components/AppToast';
 import '../styles/AdminDashboard.css';
 
+const getCsrfToken = () => {
+  const sessionValue = sessionStorage.getItem('ideaForceCsrf');
+  if (sessionValue) {
+    return sessionValue;
+  }
+
+  const cookieValue = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith('ideaForceCsrf='));
+
+  return cookieValue ? decodeURIComponent(cookieValue.split('=')[1]) : '';
+};
+
+const fetchAdminJson = async (url, options = {}) => {
+  const csrfToken = getCsrfToken();
+  const headers = {
+    ...options.headers,
+    ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {})
+  };
+
+  return fetch(url, {
+    ...options,
+    credentials: 'include',
+    headers
+  });
+};
+
 // מסך הניהול המרכזי של ההצעות כולל חיפוש, החלטות ניהוליות, ועדת ייעול וייצוא.
 function AdminDashboard() {
   const navigate = useNavigate();
@@ -21,24 +48,45 @@ function AdminDashboard() {
   const [committeeDate, setCommitteeDate] = useState('');
   const [toast, setToast] = useState({ message: '', tone: 'info' });
 
-  // טוען את כל ההצעות מהשרת ומעדכן את המסך הניהולי.
-  const fetchSuggestions = async () => {
-    try {
-      const res = await fetch(`${API_BASE_URL}/suggestions`);
-      if (res.ok) {
-        const data = await res.json();
-        setSuggestions(data);
+  useEffect(() => {
+    let active = true;
+
+    const fetchSuggestions = async () => {
+      try {
+        const res = await fetchAdminJson(`${API_BASE_URL}/admin/suggestions`);
+        if (res.ok) {
+          const data = await res.json();
+          if (active) {
+            setSuggestions(data);
+          }
+        } else if (res.status === 401 || res.status === 403) {
+          navigate('/admin', { replace: true });
+        }
+      } catch (error) {
+        console.error('Error fetching suggestions:', error);
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
       }
+    };
+
+    fetchSuggestions();
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
+
+  const handleLogout = async () => {
+    try {
+      await fetchAdminJson(`${API_BASE_URL}/admin/logout`, { method: 'POST' });
     } catch (error) {
-      console.error('Error fetching suggestions:', error);
+      console.error('Logout request failed:', error);
     } finally {
-      setLoading(false);
+      sessionStorage.removeItem('ideaForceCsrf');
+      navigate('/', { replace: true });
     }
   };
-
-  useEffect(() => {
-    fetchSuggestions();
-  }, []);
 
   useEffect(() => {
     if (!selectedSuggestion) {
@@ -99,7 +147,7 @@ function AdminDashboard() {
     }
 
     try {
-      const res = await fetch(`${API_BASE_URL}/suggestions/${id}`, { method: 'DELETE' });
+      const res = await fetchAdminJson(`${API_BASE_URL}/admin/suggestions/${id}`, { method: 'DELETE' });
       if (res.ok) {
         setSuggestions((prev) => prev.filter((s) => s.id !== id && s._id !== id));
         setSelectedSuggestion(null);
@@ -112,13 +160,19 @@ function AdminDashboard() {
   // מעדכן סטטוס להצעה ושומר גם אינדיקציה אם המייל לחייל באמת נשלח.
   const handleStatusChange = async (id, newStatus) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/suggestions/${id}/status`, {
+      const res = await fetchAdminJson(`${API_BASE_URL}/admin/suggestions/${id}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus })
       });
 
       if (!res.ok) {
+        const errorBody = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          navigate('/admin', { replace: true });
+        } else {
+          setToast({ message: errorBody.error || 'לא הצלחנו לעדכן את הסטטוס.', tone: 'error' });
+        }
         return;
       }
 
@@ -146,7 +200,7 @@ function AdminDashboard() {
   // שומר את החלטת המנהל לגבי כפילות והערת ההסבר שלה.
   const handleDuplicateReviewSave = async (id) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/suggestions/${id}/duplicate-review`, {
+      const res = await fetchAdminJson(`${API_BASE_URL}/admin/suggestions/${id}/duplicate-review`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -156,6 +210,12 @@ function AdminDashboard() {
       });
 
       if (!res.ok) {
+        const errorBody = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          navigate('/admin', { replace: true });
+        } else {
+          setToast({ message: errorBody.error || 'שמירת החלטת הכפילות נכשלה.', tone: 'error' });
+        }
         return;
       }
 
@@ -174,7 +234,7 @@ function AdminDashboard() {
   // שומר האם ההצעה תעלה לוועדת ייעול ובאיזה תאריך.
   const handleCommitteeSave = async (id) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/suggestions/${id}/committee`, {
+      const res = await fetchAdminJson(`${API_BASE_URL}/admin/suggestions/${id}/committee`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -184,6 +244,12 @@ function AdminDashboard() {
       });
 
       if (!res.ok) {
+        const errorBody = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          navigate('/admin', { replace: true });
+        } else {
+          setToast({ message: errorBody.error || 'שמירת החלטת הוועדה נכשלה.', tone: 'error' });
+        }
         return;
       }
 
@@ -410,7 +476,7 @@ function AdminDashboard() {
           <button className="excel-btn" onClick={exportFilteredSuggestionsToExcel}>
             ייצוא לאקסל
           </button>
-          <button className="logout-btn" onClick={() => navigate('/')}>
+          <button className="logout-btn" onClick={handleLogout}>
             יציאה
           </button>
         </div>

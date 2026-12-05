@@ -39,11 +39,20 @@ function AdminStats() {
   const [timeFilter, setTimeFilter] = useState('all');
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/suggestions`)
-      .then((res) => res.json())
+    fetch(`${API_BASE_URL}/admin/suggestions`, { credentials: 'include' })
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error('Unauthorized');
+        }
+
+        return res.json();
+      })
       .then((data) => setSuggestions(Array.isArray(data) ? data : []))
-      .catch((err) => console.error(err));
-  }, []);
+      .catch((err) => {
+        console.error(err);
+        navigate('/admin', { replace: true });
+      });
+  }, [navigate]);
 
   const getSuggestionDate = (suggestion) => {
     const rawDate = suggestion.createdAt || suggestion.updatedAt || suggestion.date;

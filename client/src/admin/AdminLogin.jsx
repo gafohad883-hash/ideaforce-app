@@ -4,17 +4,39 @@ import '../styles/AdminLogin.css';
 
 function AdminLogin() {
   const navigate = useNavigate();
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
-  const handleLogin = () => {
-    // הסיסמה שבחרת
-    if (password === 'avtahut123') { 
-      // שמירת אישור שהמנהל מחובר
-      localStorage.setItem('isAdmin', 'true');
-      navigate('/admin/dashboard');
-    } else {
-      setError('סיסמה שגויה. הגישה למורשים בלבד.');
+  const handleLogin = async () => {
+    setError('');
+
+    try {
+      const response = await fetch('/api/admin/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const messages = {
+          400: 'נא להזין שם משתמש וסיסמה.',
+          401: 'שם משתמש או סיסמה שגויים. הגישה למורשים בלבד.',
+          429: 'יותר מדי ניסיונות התחברות. נא לנסות שוב מאוחר יותר.'
+        };
+        throw new Error(messages[response.status] || 'ההתחברות נכשלה.');
+      }
+
+      if (data.csrfToken) {
+        sessionStorage.setItem('ideaForceCsrf', data.csrfToken);
+      }
+
+      navigate('/admin/dashboard', { replace: true });
+    } catch (loginError) {
+      setError(loginError.message || 'ההתחברות נכשלה.');
     }
   };
 
@@ -22,18 +44,26 @@ function AdminLogin() {
     <div className="login-container">
       <div className="login-card">
         <h2>כניסת מנהל מערכת 🔒</h2>
-        <p>נא להזין סיסמת גישה</p>
-        
-        <input 
-          type="password" 
-          placeholder="סיסמה" 
+        <p>נא להזין פרטי גישה</p>
+
+        <input
+          type="text"
+          placeholder="שם משתמש"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+        />
+
+        <input
+          type="password"
+          placeholder="סיסמה"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
         />
-        
+
         {error && <p className="error-msg">{error}</p>}
-        
+
         <button onClick={handleLogin}>כניסה</button>
         <button className="back-link" onClick={() => navigate('/')}>חזרה למסך הבית</button>
       </div>

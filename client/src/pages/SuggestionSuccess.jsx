@@ -32,9 +32,9 @@ function SuggestionSuccess() {
 
         {!emailSent && (
           <div className="success-duplicate-note">
-            <strong>׳©׳™׳׳” ׳׳‘</strong>
+            <strong>שים לב</strong>
             <span>
-              ׳”׳”׳¦׳¢׳” ׳ ׳©׳׳¨׳” ׳‘׳”׳¦׳׳—׳”, ׳׳ ׳”׳׳™׳™׳ ׳׳׳ ׳”׳ ׳׳ ׳ ׳©׳׳—׳”.
+              ההצעה נשמרה בהצלחה, אך המייל למנהל לא נשלח.
               {successState.emailError ? ` ${successState.emailError}` : ''}
             </span>
           </div>
