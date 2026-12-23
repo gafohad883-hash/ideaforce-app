@@ -12,14 +12,17 @@ import AdminDashboard from './admin/AdminDashboard';
 import AdminStats from './admin/AdminStats';
 import AdminLogin from './admin/AdminLogin';
 
+// רכיב מגן: מציג ילדים רק אם יש סשן מנהל תקין. בטעינה בודק `/api/admin/session` ומפנה ללוגין אם האימות נכשל.
 const ProtectedRoute = ({ children }) => {
   const navigate = useNavigate();
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
 
+  // useEffect בהפעלת ProtectedRoute מבצע בדיקת התחברות מנהל עם cookie; לא משנה הצעות ואינו שומר נתונים.
   useEffect(() => {
     let active = true;
 
+// שולח בקשת session לפידת שרת מאומת ומעדכן state בהתאם לתשובה. קורא לניווט אם אין הרשאה.
     const checkSession = async () => {
       try {
         const response = await fetch('/api/admin/session', { credentials: 'include' });
@@ -56,6 +59,7 @@ const ProtectedRoute = ({ children }) => {
   return isAdmin ? children : null;
 };
 
+// רכיב השורש: מגדיר את כל נתיבי הלקוח ומרכז את הודעת זכויות ולממשק החייל והמנהלי.
 function App() {
   return (
     <div className="app-container">

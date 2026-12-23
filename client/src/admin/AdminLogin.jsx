@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import '../styles/AdminLogin.css';
 
+// רכיב כניסה למנהל המציג שם משתמש וסיסמה, שולח בקשת התחברות ומעביר לדאשבורד אם הצליחה.
 function AdminLogin() {
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
+// מטפל בלחיצה או Enter: מאמת שהשדות מולאו, שולח את פרטי ההתחברות ומעדכן CSRF והניווט. אינו שומר סיסמה מקומית.
   const handleLogin = async () => {
     setError('');
 

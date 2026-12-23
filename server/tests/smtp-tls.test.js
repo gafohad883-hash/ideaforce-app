@@ -7,6 +7,7 @@ const { createTestCertificate } = require('./tls-test-utils');
 
 const serverPath = path.join(__dirname, '..', 'server.js');
 
+// מריץ תהליך Node-בדיקה במצב child_process ומפיק את הגדרות ה-transport עבור בדיקת TLS.
 function readTransportOptions(overrides) {
   const script = `
     const nodemailer = require('nodemailer');

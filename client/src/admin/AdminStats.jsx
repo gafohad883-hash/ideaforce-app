@@ -30,14 +30,17 @@ const TIME_FILTERS = [
   { value: 'all', label: 'כל התקופות' },
   { value: '30d', label: '30 ימים אחרונים' },
   { value: 'quarter', label: 'רבעון אחרון' },
+  { value: 'calendarQuarter', label: 'רבעון קלנדרי נוכחי' },
   { value: 'year', label: 'שנה אחרונה' }
 ];
 
+// רכיב דשבורד המציג KPI, גרפים וטבלאות לפי טווח זמן לפי נתוני ההצעות שהשרת מחזיר.
 function AdminStats() {
   const navigate = useNavigate();
   const [suggestions, setSuggestions] = useState([]);
   const [timeFilter, setTimeFilter] = useState('all');
 
+// useEffect בטעינת הדשבורד מבקש הצעות מנהל ומכניס אותן ל-state; בטעינה לא תקינה הוא מפנה למסך כניסה.
   useEffect(() => {
     fetch(`${API_BASE_URL}/admin/suggestions`, { credentials: 'include' })
       .then((res) => {
@@ -54,13 +57,29 @@ function AdminStats() {
       });
   }, [navigate]);
 
+// מחלצת תאריך הצעה לתרשים, כולל תאריכים legacy ISO ותאריכים חסרים. מחזירה Date או null.
   const getSuggestionDate = (suggestion) => {
-    const rawDate = suggestion.createdAt || suggestion.updatedAt || suggestion.date;
-    const parsedDate = new Date(rawDate);
-    return Number.isNaN(parsedDate.getTime()) ? null : parsedDate;
+    // פונקציית עזר פנימית: ממירה ISO או תאריך legacy ל- Date תקין, או null אם התאריך לא תקין.
+    const parseDate = (rawDate) => {
+      if (!rawDate) return null;
+      const legacy = typeof rawDate === 'string' && rawDate.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);
+      const iso = typeof rawDate === 'string' && rawDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (legacy || iso) {
+        const day = Number(legacy ? legacy[1] : iso[3]);
+        const month = Number(legacy ? legacy[2] : iso[2]);
+        const year = Number(legacy ? legacy[3] : iso[1]);
+        const date = new Date(year, month - 1, day, 12);
+        return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
+      }
+      const date = new Date(rawDate);
+      return Number.isNaN(date.getTime()) ? null : date;
+    };
+    return parseDate(suggestion.createdAt) || parseDate(suggestion.date) || parseDate(suggestion.updatedAt);
   };
 
+// ממירה תאריך לחודש קצר בעברית לציר מגמות. מקבלת תאריך ומחזירה תווית או "לא ידוע".
   const normalizeMonth = (value) => {
+    if (!value) return 'לא ידוע';
     const parsedDate = new Date(value);
     if (Number.isNaN(parsedDate.getTime())) {
       return 'לא ידוע';
@@ -73,6 +92,7 @@ function AdminStats() {
     });
   };
 
+// מקבלת רשימת הצעות ופונקציית מפתח וסופרת ערכים לקבוצות גרף. מחזירה object של ספירות.
   const buildCountMap = (items, getKey) => {
     const map = {};
     // פונקציית עזר גנרית שמאפשרת לנו לבנות כמה פילוחים שונים בלי לשכפל לוגיקה.
@@ -86,6 +106,7 @@ function AdminStats() {
     return map;
   };
 
+// ממירה מפה של ספירות למערך גרף וממינה יורד; אופציונלית מגביל למספר עליון.
   const toSortedData = (map, topLimit = null) => {
     const entries = Object.entries(map)
       .map(([name, value]) => ({ name, value }))
@@ -117,6 +138,11 @@ function AdminStats() {
       return diffInDays <= 90;
     }
 
+    if (timeFilter === 'calendarQuarter') {
+      return suggestionDate.getFullYear() === now.getFullYear()
+        && Math.floor(suggestionDate.getMonth() / 3) === Math.floor(now.getMonth() / 3);
+    }
+
     if (timeFilter === 'year') {
       return diffInDays <= 365;
     }
@@ -138,9 +164,9 @@ function AdminStats() {
     value: filteredSuggestions.filter((s) => s.status === status).length
   })).filter((item) => item.value > 0);
 
-  const domainData = toSortedData(buildCountMap(filteredSuggestions, (s) => s.domain || s.otherDomain || 'ללא תחום'));
+  const domainData = toSortedData(buildCountMap(filteredSuggestions, (s) => s.domain === 'אחר' && s.otherDomain ? `אחר - ${s.otherDomain}` : s.domain || s.otherDomain || 'ללא תחום'));
   const unitData = toSortedData(buildCountMap(filteredSuggestions, (s) => s.unit || 'ללא יחידה'));
-  const monthlyData = Object.entries(buildCountMap(filteredSuggestions, (s) => normalizeMonth(s.createdAt || s.date)))
+  const monthlyData = Object.entries(buildCountMap(filteredSuggestions, (s) => normalizeMonth(getSuggestionDate(s))))
     .map(([name, value]) => ({ name, value }))
     .sort((a, b) => {
       const [aMonth, aYear] = a.name.split(' ');
@@ -149,9 +175,14 @@ function AdminStats() {
     });
 
   const topUnits = unitData.slice(0, 5);
+  const feasibilityData = [
+    { name: 'ישימה', value: filteredSuggestions.filter((item) => item.feasibility === 'feasible').length },
+    { name: 'אינה ישימה', value: filteredSuggestions.filter((item) => item.feasibility === 'not_feasible').length },
+    { name: 'טרם נקבע', value: filteredSuggestions.filter((item) => !['feasible', 'not_feasible'].includes(item.feasibility)).length }
+  ];
   // מציג את ההצעות האחרונות כדי שהמנהל יראה מה חדש במערכת בזמן אמת.
   const latestSuggestions = [...filteredSuggestions]
-    .sort((a, b) => new Date(b.createdAt || b.date) - new Date(a.createdAt || a.date))
+    .sort((a, b) => (getSuggestionDate(b)?.getTime() || 0) - (getSuggestionDate(a)?.getTime() || 0))
     .slice(0, 5);
 
   // הגרף הזה מראה אם הכפילויות באמת מטופלות, ולא רק מזוהות.
@@ -245,6 +276,12 @@ function AdminStats() {
       </section>
 
       <section className="dashboard-grid">
+        <div className="panel">
+          <div className="panel-header"><div><h3>החלטות ישימות</h3></div></div>
+          <div className="list-panel">
+            {feasibilityData.map((item) => <div className="list-row" key={item.name}><div className="list-main"><strong>{item.name}</strong><span>{item.value} הצעות</span></div></div>)}
+          </div>
+        </div>
         <div className="panel wide">
           <div className="panel-header">
             <div>

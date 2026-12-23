@@ -5,6 +5,7 @@ import AppToast from '../components/AppToast';
 import '../styles/SoldierHome.css';
 
 // מסך הבית של החייל שמרכז כניסה להגשת הצעה, צפייה בהצעות ופנייה למנהלת המערכת.
+// מסך הבית לחייל המציג כניסה להגיש הצעה, צפייה בהצעות קיימות וטופס יצירת קשר עם המנהל.
 function SoldierHome() {
   const navigate = useNavigate();
   const [showBlamasModal, setShowBlamasModal] = useState(false);
@@ -19,22 +20,26 @@ function SoldierHome() {
   const [toast, setToast] = useState({ message: '', tone: 'info' });
 
   // פותח הודעה על בלמ"ס לפני מעבר למסך הגשת הצעה חדשה.
+// מפעיל חלונית הסיווג בעת בחירה להגשת הצעה חדשה; אינו שומר הצעה.
   const handleOpenNewSuggestion = () => {
     setShowBlamasModal(true);
   };
 
   // ממשיך למסך ההגשה רק אחרי שהחייל ראה את הודעת הסיווג.
+// סוגר את חלונית ההנחיה ומעביר לטופס פרטי החייל לאחר אישור התוכן.
   const handleContinueToSuggestion = () => {
     setShowBlamasModal(false);
     navigate('/new-suggestion');
   };
 
   // מעדכן שדה יחיד בטופס יצירת הקשר בלי לשכפל לוגיקה לכל קלט.
+// מעדכן שדה אחד בטופס יצירת הקשר המקומי, כמו שם, טלפון, טייסת או הערה.
   const handleContactChange = (field, value) => {
     setContactForm((prev) => ({ ...prev, [field]: value }));
   };
 
   // שולח פנייה למנהלת המערכת ומציג הודעה מעוצבת במקום alert רגיל.
+// מטפל בשליחת פנייה למנהל: מאמת שדות חובה, שולח ל-API ומציג הצלחה או שגיאה. האירוע אינו שומר ישירות בדפדפן.
   const handleSubmitContact = async (event) => {
     event.preventDefault();
 

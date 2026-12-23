@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import './index.css';
 import App from './App';
 
+// מחבר את React לשורש HTML ומפעיל Router ורכיב StrictMode. אין קריאת מסד או מייל בקובץ זה.
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
   <React.StrictMode>

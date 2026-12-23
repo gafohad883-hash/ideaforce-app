@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+// יוצר תעודת TLS זמנית וקובצי key/cert לסביבת בדיקת SMTP מקומית ומחזירה cleanup להסרתם.
 function createTestCertificate() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ideaforce-smtp-tls-'));
   const keyPath = path.join(directory, 'key.pem');

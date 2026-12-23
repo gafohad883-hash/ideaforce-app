@@ -18,17 +18,21 @@ if (fs.existsSync(outFile)) {
   process.exit(1);
 }
 
+// סופר את מספר רשומות ההיסטוריה בכל המסמכים לצורך בדיקת שלמות הגיבוי.
 const historyEntries = (docs) => docs.reduce((sum, doc) => sum + (Array.isArray(doc.history) ? doc.history.length : 0), 0);
+// מחשבת חתימה SHA דרך Extended JSON כדי להשוות שהמסמך נשמר ללא שינוי.
 const fingerprint = (doc) => crypto.createHash('sha256').update(EJSON.stringify(doc, { relaxed: false })).digest('hex');
 
+// תהליך IIFE לקריאה בלבד: מחבר למסד, מייצא הצעות ומוני מספור לקובץ, מאמת אותו ומנתק את החיבור.
 (async () => {
   await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 10000 });
   const collection = mongoose.connection.db.collection('suggestions');
   const total = await collection.countDocuments();
   const docs = await collection.find({}).toArray();
+  const numberCounters = await mongoose.connection.db.collection('suggestionnumbercounters').find({}).toArray();
 
   const payload = EJSON.stringify({
-    exportedAt: new Date().toISOString(), collection: 'suggestions', count: docs.length, docs
+    exportedAt: new Date().toISOString(), collection: 'suggestions', count: docs.length, docs, numberCounters
   }, { relaxed: false });
   fs.writeFileSync(outFile, payload, { flag: 'wx' });
 
@@ -37,6 +41,7 @@ const fingerprint = (doc) => crypto.createHash('sha256').update(EJSON.stringify(
   const problems = [];
   if (Number(reread.count) !== total || reread.docs.length !== total) problems.push('count mismatch');
   if (!reread.docs.every((doc, index) => fingerprint(doc) === fingerprint(docs[index]))) problems.push('document content mismatch');
+  if (!reread.numberCounters.every((doc, index) => fingerprint(doc) === fingerprint(numberCounters[index])) || reread.numberCounters.length !== numberCounters.length) problems.push('number counter mismatch');
   if (historyEntries(reread.docs) !== historyEntries(docs)) problems.push('history entries mismatch');
   if (expected !== null && total !== expected) problems.push(`expected ${expected} documents but found ${total}`);
 

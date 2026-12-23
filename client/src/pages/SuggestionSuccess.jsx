@@ -2,6 +2,7 @@ import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import '../styles/SuggestionSuccess.css';
 
+// מציג מסך הצלחת הגשה ומידע על כפילות ושליחת דואר למנהל לפי state שהועבר משרת/טופס.
 function SuggestionSuccess() {
   const navigate = useNavigate();
   const location = useLocation();

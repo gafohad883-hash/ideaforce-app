@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import '../styles/SoldierSuggestionDetails.css';
 
 // מסך פירוט מלא להצעה אחת כולל תוכן, תאריכים, כפילויות והיסטוריית סטטוסים.
+// מציג פרטי הצעה אישית לחייל, כולל סטטוס, היסטוריה ומצב כפילות שנשלפו לפי קוד OTP.
 function SoldierSuggestionDetails() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -15,6 +16,7 @@ function SoldierSuggestionDetails() {
   }
 
   // ממיר תאריך לפורמט תצוגה קריא בעברית.
+// ממירה תאריך לישראל לתצוגה קריאה. מקבלת ערך ומחזירה מחרוזת או '-'.
   const formatDate = (dateValue) => {
     if (!dateValue) return '-';
 
@@ -27,6 +29,7 @@ function SoldierSuggestionDetails() {
   };
 
   // מחלץ את תאריך שינוי הסטטוס האחרון מתוך ההיסטוריה של ההצעה.
+// מחזירה את תאריך שינוי הסטטוס האחרון לפי היסטוריה ומחרוזת fallback של ההצעה.
   const getLastStatusDate = () => {
     if (suggestion.history && suggestion.history.length > 0) {
       return suggestion.history[suggestion.history.length - 1]?.date || suggestion.updatedAt || suggestion.date;
@@ -35,6 +38,7 @@ function SoldierSuggestionDetails() {
   };
 
   // מתרגם את קוד החלטת הכפילות לטקסט ברור לחייל.
+// מתרגמת מצב כפילות לתווית עברית לתצוגת החייל. מקבלת החלטה וסימון כפילות ומחזירה מחרוזת.
   const getDuplicateDecisionLabel = (reviewStatus, isDuplicate) => {
     switch (reviewStatus) {
       case 'confirmed_duplicate':
@@ -51,6 +55,7 @@ function SoldierSuggestionDetails() {
   };
 
   // מחזיר את החייל למסך ההצעות עם כל מצב החיפוש הקודם.
+// מטפל בחזרה לרשימת הצעות האישיות ומעביר לדף ההתאמה עם state מאומת.
   const goBackToSuggestions = () => {
     navigate('/my-suggestions', {
       state: {

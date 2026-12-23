@@ -85,6 +85,7 @@ test('local SMTP integration: manager notification, OTP and status mail', {
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
   let ipCounter = 1;
+// עוזרת לבדיקת SMTP לשלוח בקשות JSON לשרת מקומי ולהחזיר תשובות.
   const request = (route, body, options = {}) => fetch(`${base}${route}`, {
     method: options.method || 'POST',
     headers: {
@@ -94,6 +95,7 @@ test('local SMTP integration: manager notification, OTP and status mail', {
     },
     body: JSON.stringify(body)
   });
+// בונה הצעת דמה עם זהות, דואר וטייטל עבור בדיקות SMTP מקומיות.
   const proposal = (idNumber, title) => ({
     classification: 'בלמ"ס',
     title,
@@ -169,6 +171,12 @@ test('local SMTP integration: manager notification, OTP and status mail', {
   assert.equal(messages.length, 3);
   assert.deepEqual(messages[2].recipients, ['soldier111111111@example.invalid']);
 
+  rejectMessages = false;
+  const feasibility = await request(`/api/admin/suggestions/${firstBody.id}/feasibility`, {
+    feasibility: 'feasible'
+  }, { method: 'PATCH', headers: adminHeaders });
+  assert.equal(feasibility.status, 200);
+
   rejectMessages = true;
   const statusFailure = await request(`/api/admin/suggestions/${firstBody.id}/status`, {
     status: 'מאושר', note: 'עדכון שני'
@@ -177,9 +185,20 @@ test('local SMTP integration: manager notification, OTP and status mail', {
   assert.equal((await statusFailure.json()).emailSent, false);
   const persisted = await Suggestion.findOne({ id: firstBody.id }).lean();
   assert.equal(persisted.status, 'מאושר');
-  assert.equal(persisted.history.length, 3);
+  assert.equal(persisted.history.length, 4);
   assert.equal(persisted.history[1].emailSent, true);
-  assert.equal(persisted.history[2].emailSent, false);
-  assert.equal(persisted.history[2].emailError, 'Email delivery failed');
-  assert.ok(persisted.history[2].emailAttemptedAt);
+  assert.equal(persisted.history[3].emailSent, false);
+  assert.equal(persisted.history[3].emailError, 'Email delivery failed');
+  assert.ok(persisted.history[3].emailAttemptedAt);
+
+  rejectMessages = false;
+  const committee = await request(`/api/admin/suggestions/${firstBody.id}/committee`, {
+    displayInCommittee: true, committeeDate: '2027-01-15', committeeNote: 'שמירת הערת ועדה בלבד'
+  }, { method: 'PATCH', headers: adminHeaders });
+  assert.equal(committee.status, 200);
+  const removedInvitation = await request(`/api/admin/suggestions/${firstBody.id}/committee-invitation`, {
+    committeeDate: '2027-01-15', note: 'לא אמור לשלוח'
+  }, { headers: adminHeaders });
+  assert.equal(removedInvitation.status, 404);
+  assert.equal(messages.length, 3);
 });

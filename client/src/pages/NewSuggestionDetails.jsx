@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import API_BASE_URL from '../config/api';
 import '../styles/NewSuggestionDetails.css';
 
+// רכיב שלב 2 בהגשת הצעה: מציג תיאור מקצועי, תחום, יחידה וקובץ אופציונלי ושולח את ההצעה לשרת.
 function NewSuggestionDetails() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -22,7 +23,11 @@ function NewSuggestionDetails() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [retryConflict, setRetryConflict] = useState(false);
+  const [attachment, setAttachment] = useState(null);
+  const attachmentInput = useRef(null);
 
+// useEffect מוודא שהגיעו פרטי חייל מהשלב הקודם; אם לא, מחזיר את המשתמש למסך הבית.
   useEffect(() => {
     if (!soldierData) {
       navigate('/');
@@ -30,12 +35,14 @@ function NewSuggestionDetails() {
   }, [soldierData, navigate]);
 
   // מעדכן את שדות טופס ההצעה לפי הקלט שהחייל מזין בכל רגע.
+// מעדכן שדה ספציפי בטופס ההצעה ב-state ומשאיר יתר שדות ללא שינוי.
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData({ ...formData, [name]: value });
   };
 
   // שומר את ההצעה בשרת ומעביר למסך ההצלחה גם מידע על כפילות וגם על מייל ההתראה למנהל.
+// מטפל בשליחת ההצעה: מאמת שדות חובה, בונה FormData עם קובץ אופציונלי, משתמש במפתח retry ושומר דרך API; מפנה למסך הצלחה.
   const handleSubmit = async () => {
     if (!formData.title || !formData.currentState || !formData.proposal || !formData.domain || !formData.unit) {
       setError('נא למלא את כל שדות החובה');
@@ -49,6 +56,7 @@ function NewSuggestionDetails() {
 
     setLoading(true);
     setError('');
+    setRetryConflict(false);
 
     const payload = {
       ...formData,
@@ -56,15 +64,24 @@ function NewSuggestionDetails() {
     };
 
     try {
+      let submissionKey = sessionStorage.getItem('ideaForceSubmissionKey');
+      if (!submissionKey) {
+        submissionKey = crypto.randomUUID();
+        sessionStorage.setItem('ideaForceSubmissionKey', submissionKey);
+      }
+      const body = new FormData();
+      body.append('payload', JSON.stringify(payload));
+      if (attachment) body.append('attachment', attachment);
       const response = await fetch(`${API_BASE_URL}/suggestions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        headers: { 'Idempotency-Key': submissionKey },
+        body
       });
 
       if (response.ok) {
         const data = await response.json();
         const duplicateInfo = data.duplicateInfo || {};
+        sessionStorage.removeItem('ideaForceSubmissionKey');
 
         navigate('/success', {
           state: {
@@ -79,6 +96,7 @@ function NewSuggestionDetails() {
       }
 
       const errData = await response.json();
+      setRetryConflict(response.status === 409);
       setError('שגיאה בשמירה: ' + (errData.error || 'נסה שנית'));
     } catch (err) {
       setError('שגיאת תקשורת מול השרת.');
@@ -203,7 +221,40 @@ function NewSuggestionDetails() {
           />
         </div>
 
+        <div className="form-group">
+          <label htmlFor="suggestion-attachment">מסמך מצורף (אופציונלי, PDF או DOCX עד 5MB)</label>
+          <input
+            id="suggestion-attachment"
+            ref={attachmentInput}
+            type="file"
+            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            disabled={loading}
+            onChange={(event) => {
+              setAttachment(event.target.files?.[0] || null);
+              setError('');
+            }}
+          />
+          {attachment && (
+            <div className="attachment-selection">
+              <span>{attachment.name}</span>
+              <button type="button" className="back-btn" disabled={loading} onClick={() => {
+                setAttachment(null);
+                if (attachmentInput.current) attachmentInput.current.value = '';
+              }}>הסרת מסמך</button>
+            </div>
+          )}
+        </div>
+
         {error && <p className="error-text">{error}</p>}
+        {retryConflict && (
+          <button type="button" className="back-btn" onClick={() => {
+            if (window.confirm('ייתכן שההצעה הקודמת כבר נשמרה. להתחיל הגשה חדשה שעלולה ליצור הצעה נוספת?')) {
+              sessionStorage.removeItem('ideaForceSubmissionKey');
+              setRetryConflict(false);
+              setError('');
+            }
+          }}>התחלת הגשה חדשה</button>
+        )}
 
         <div className="details-buttons">
           <button className="back-btn" onClick={() => navigate(-1)}>חזרה</button>

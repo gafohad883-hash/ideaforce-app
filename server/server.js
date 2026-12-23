@@ -11,6 +11,8 @@ const https = require('https');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { parseSuggestionRequest, validateAttachment } = require('./attachments');
+const suggestionNumbers = require('./suggestion-numbers');
 
 const { hashPassword, verifyPassword, createAdminToken, verifyAdminToken } = require('./auth');
 
@@ -30,6 +32,7 @@ const KEEP_ALIVE_INTERVAL_MINUTES = Number(process.env.KEEP_ALIVE_INTERVAL_MINUT
 const JWT_SECRET = process.env.JWT_SECRET || '';
 const MIN_JWT_SECRET_LENGTH = 32;
 
+// בודק שיש סוד JWT ארוך מספיק לפני שהשרת מאפשר הפעלה. לא מחזיר או שומר סוד, ומונע עליית שירות בהגדרה לא בטוחה.
 function assertJwtSecretConfigured() {
   if (JWT_SECRET.length < MIN_JWT_SECRET_LENGTH) {
     throw new Error(`Configuration error: JWT_SECRET is missing or shorter than ${MIN_JWT_SECRET_LENGTH} characters. Set a long random value in server/.env (see .env.example).`);
@@ -108,6 +111,7 @@ const otpRequestLimiter = rateLimit({
 app.use('/api/suggestions/otp/request', otpRequestLimiter);
 app.use('/api/suggestions/otp/verify', soldierLookupLimiter);
 
+// מקבל את תגובת HTTP ושני טוקנים, ומגדיר עוגיות התחברות ו-CSRF. האסימון נשמר בדפדפן; הפונקציה אינה מאחזרת נתונים או שולחת מייל.
 function setAuthCookies(res, tokenValue, csrfValue) {
   const secure = process.env.NODE_ENV === 'production' || process.env.USE_HTTPS === 'true';
 
@@ -126,12 +130,14 @@ function setAuthCookies(res, tokenValue, csrfValue) {
   });
 }
 
+// מנקה את עוגיות ההתחברות וה-CSRF בתגובה. לא משנה מסד, הצעות או פרטי משתמש.
 function clearAuthCookies(res) {
   const secure = process.env.NODE_ENV === 'production' || process.env.USE_HTTPS === 'true';
   res.clearCookie(AUTH_COOKIE_NAME, { httpOnly: true, secure, sameSite: 'lax' });
   res.clearCookie(CSRF_COOKIE_NAME, { httpOnly: false, secure, sameSite: 'lax' });
 }
 
+// מקבלת בקשת HTTP ומחזירה את תוכן JWT מעוגיית ההתחברות או null אם הטוקן חסר או לא תקין. משמשת לאימות בלבד.
 function getAuthPayload(req) {
   const token = req.cookies?.[AUTH_COOKIE_NAME];
 
@@ -146,6 +152,7 @@ function getAuthPayload(req) {
   }
 }
 
+// Middleware: בודק שהבקשה כוללת JWT תקין ומוסיפה את פרטי המשתמש לבקשה. אם החיבור לא תקין מחזירה 401 ואינה ממשיכה.
 function requireAuth(req, res, next) {
   const payload = getAuthPayload(req);
 
@@ -157,6 +164,7 @@ function requireAuth(req, res, next) {
   return next();
 }
 
+// Middleware: מאמת שהמשתמש שבבקשה בעל תפקיד admin. מחזירה 403 למשתמש לא מורשה ואינה מבצעת שמירה או שליחה.
 function requireAdmin(req, res, next) {
   if (!req.user || req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Forbidden' });
@@ -165,6 +173,7 @@ function requireAdmin(req, res, next) {
   return next();
 }
 
+// Middleware: משווה את אסימון CSRF מהעוגיה לכותרת הבקשה בפעולות שינוי. חוסם בקשות אסורות לפני עדכון מסד.
 function requireAdminCsrf(req, res, next) {
   if (req.method === 'GET') {
     return next();
@@ -192,6 +201,7 @@ if (fs.existsSync(buildPath)) {
 }
 
 // יוצר רשימת תצורות חיבור אפשריות כדי לאפשר נפילה אל חיבור חלופי אם Gmail/Render רגישים לתצורה מסוימת.
+// בונה רשימת אפשרויות Nodemailer לפי הגדרות הדואר, ובכך מגדירה את שרת ושלבי האבטחה שיש לנסות. לא שולחת מיילים בעצמה.
 function buildTransportOptionsList() {
   if (!MAIL_USER || !MAIL_PASSWORD) {
     console.warn('Mail transporter disabled: missing MAIL_USER or MAIL_PASSWORD');
@@ -269,6 +279,7 @@ function buildTransportOptionsList() {
 }
 
 // הופך כל תצורה ל־transporter אמיתי שניתן לאמת ולשלוח דרכו.
+// יוצרת את אובייקטי ההעברה המרכיבים את רשימת שרתי הדואר. מחזירה מערך transporters ללא שמירת נתוני הצעה.
 function buildTransporters() {
   return buildTransportOptionsList().map((options) => nodemailer.createTransport(options));
 }
@@ -278,6 +289,7 @@ let activeTransporterIndex = -1;
 let mailTransportReady = false;
 
 // בודק בזמן עליית השרת שהחיבור לשרת המיילים באמת תקין.
+// מנסה לאמת את ההגדרות מול שרת הדואר הפעיל, ומעדכנת איזה transport אמין לשימוש. בעת העלאה בלבד ואינה שומרת הצעות.
 async function verifyMailTransporter() {
   if (!transporters.length) {
     return;
@@ -300,6 +312,7 @@ async function verifyMailTransporter() {
 }
 
 // מוודא לפני כל שליחה שהחיבור לשרת המיילים תקין, גם אם בזמן העלייה הראשונית הוא עוד לא היה מוכן.
+// מבטיחה שקיים transport פעיל לפני שליחה. מחזירה true כאשר הדואר מוכן וfalse כשהוא מושבת או נכשל באימות.
 async function ensureMailTransportReady() {
   if (!transporters.length) {
     return false;
@@ -313,6 +326,7 @@ async function ensureMailTransportReady() {
 }
 
 // מחזיר את חיבור המייל הפעיל שנמצא תקין לאחר תהליך האימות.
+// מחזירה את אובייקט Nodemailer שנאמת בהצלחה, או null אם אין דואר שמוגדר ומוכן לשליחה.
 function getActiveTransporter() {
   if (!mailTransportReady || activeTransporterIndex < 0) {
     return null;
@@ -322,11 +336,13 @@ function getActiveTransporter() {
 }
 
 // מחזיר כתובת שולח אחידה לכל המיילים שהמערכת מפיקה.
+// בונה את שדה השולח של הודעת הדואר על פי שם המערכת וכתובת המשתמש המוגדרת. מחזירה מחרוזת דואר בלבד.
 function createMailFrom() {
   return `"${MAIL_FROM_NAME}" <${MAIL_USER || MANAGER_EMAIL}>`;
 }
 
 // ממיר תאריך גולמי לפורמט תצוגה ידידותי בעברית.
+// מקבלת ערך תאריך ומחזירה תצוגה בעברית עבור כותרות ומיילים. אינה משמרת נתונים או מבצעת בקשה למסד.
 function formatDateTime(dateValue) {
   if (!dateValue) {
     return '-';
@@ -341,6 +357,7 @@ function formatDateTime(dateValue) {
 }
 
 // מנרמל טקסט לפני חישוב דמיון כדי לצמצם השפעה של רווחים וסימנים.
+// מנרמלת טקסט לבדיקה כרגילה: מפחיתה רווחים ומורידה סימני פיסוק לצורך השוואת כותרות. מחזירה מחרוזת מנורמלת.
 function normalizeText(text = '') {
   return text
     .toString()
@@ -351,12 +368,14 @@ function normalizeText(text = '') {
 }
 
 // מפרק טקסט לאוסף מילים נקי לצורך השוואת דמיון בין הצעות.
+// מפרקת טקסט למילים ייחודיות באמצעות נורמליזציה פשוטה. מחזירה אוסף מילים ששימש לזיהוי דמיון.
 function getWordsSet(text = '') {
   const normalized = normalizeText(text);
   return new Set(normalized.split(' ').filter((word) => word.length > 1));
 }
 
 // מחשב רמת דמיון בין שתי הצעות לפי חפיפה בין מילים.
+// מחשבת מדד דמיון מילולי בין שני טקסטים על בסיס מילים משותפות ומחזירה ציון בין 0 ל-1. אין קריאה או כתיבה למסד.
 function calculateSimilarity(text1 = '', text2 = '') {
   const words1 = getWordsSet(text1);
   const words2 = getWordsSet(text2);
@@ -377,6 +396,7 @@ function calculateSimilarity(text1 = '', text2 = '') {
 }
 
 // מתרגם קוד פנימי של סיבת כפילות להסבר קריא בעברית.
+// מקבלת קוד פנימי של סיבת כפילות ומחזירה תיאור עברי מוכן להצגה או למייל.
 function mapDuplicateReason(reason) {
   switch (reason) {
     case 'exact-title-match':
@@ -392,11 +412,13 @@ function mapDuplicateReason(reason) {
 
 // Test/E2E harness hook: when set, mail goes here instead of SMTP.
 let mailSenderOverride = null;
+// מאפשר לבדיקות להחליף את פונקציית השליחה בפונקציה מדומה. מקבלת callback ומחליפה את שליחת דואר אמיתית לזמן הריצה.
 function setMailSender(fn) {
   mailSenderOverride = fn;
 }
 
 // שולח מייל עם timeout כדי שלא ניתקע לנצח במקרה של בעיית SMTP או רשת.
+// שולחת הודעת דואר באמצעות transporter קיים ומחזירה הצלחה/שגיאה. מקבלת את אובייקט הודעת Nodemailer; שליחה חיצונית יכולה להתרחש כאן.
 async function sendEmail(mailOptions) {
   if (mailSenderOverride) {
     return mailSenderOverride(mailOptions);
@@ -438,6 +460,7 @@ async function sendEmail(mailOptions) {
 }
 
 // מנסה לשלוח מייל יותר מפעם אחת כדי להתגבר על תקלות זמניות של חיבור, השהיה או שרת חיצוני.
+// מנסה לשלוח הודעת דואר עד מספר ניסיונות, ועוצר בהצלחה ראשונה. מחזירה הצלחה, שגיאה ומספר ניסיונות ללא שמירת ההצעה.
 async function sendEmailWithRetry(mailOptions, maxAttempts = 2) {
   if (mailSenderOverride) {
     return { ...(await mailSenderOverride(mailOptions)), attempts: 1 };
@@ -478,6 +501,7 @@ async function sendEmailWithRetry(mailOptions, maxAttempts = 2) {
 }
 
 // בונה את המייל שהמנהל מקבל כשנכנסת הצעה חדשה למערכת.
+// מקבלת הצעה ומידע על כפילות ובונה הודעת דואר למנהל. מחזירה object עם נושא, טקסט ו-HTML; אינה שולחת הדואר.
 function buildManagerSuggestionEmail(suggestion, duplicateInfo) {
   const soldierName = suggestion.soldier?.fullName || suggestion.soldier?.soldierName || 'לא צוין';
   const duplicateText = duplicateInfo?.isDuplicate
@@ -531,6 +555,7 @@ ${duplicateText}
 }
 
 // בונה את המייל שהחייל מקבל כאשר סטטוס ההצעה שלו משתנה.
+// בונה הודעה לחייל על שינוי סטטוס, כולל הערת מנהל אופציונלית. מקבלת הצעה, סטטוס והערה ומחזירה הודעת Nodemailer.
 function buildSoldierStatusEmail(suggestion, status, note = '') {
   const soldierName = suggestion.soldier?.fullName || suggestion.soldier?.soldierName || '';
   const lastUpdateDate = suggestion.updatedAt || new Date().toISOString();
@@ -569,6 +594,7 @@ ${note ? `הערת מנהל: ${note}` : ''}
 }
 
 // בונה את מייל יצירת הקשר שנשלח למנהלת המערכת מתוך מסך הבית.
+// מקבלת פרטי פנייה מטופס החייל ובונה הודעה למנהלת המערכת. מחזירה אובייקט דואר ולא שולחת אותו.
 function buildManagerContactEmail({ fullName, phone, squadron, notes }) {
   return {
     from: createMailFrom(),
@@ -597,6 +623,7 @@ function buildManagerContactEmail({ fullName, phone, squadron, notes }) {
 }
 
 // שולח פינג יזום לשרת כדי לצמצם מצבי שינה בפלטפורמות חיצוניות.
+// מבצעת בקשת ping לכתובת keep-alive כדי לשמור את השירות פעיל. מקבלת URL ומחזירה ללא מניפולציה של נתונים.
 function performKeepAlivePing(targetUrl) {
   try {
     const parsedUrl = new URL(targetUrl);
@@ -620,6 +647,7 @@ function performKeepAlivePing(targetUrl) {
 }
 
 // מפעיל מנגנון ping מחזורי רק כאשר הוגדר לכך env מתאים.
+// מפעילה ping תקופתי בהתאם להגדרות סביבת הריצה. אינה נוגעת בהצעות או בחשבונות.
 function startKeepAlive() {
   // חשוב: פינג פנימי עוזר רק אם התהליך כבר רץ. בשרתים שנרדמים באמת עדיין צריך שירות חיצוני
   // כמו UptimeRobot שיפגע בנתיב health באופן קבוע.
@@ -659,12 +687,22 @@ const suggestionSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  feasibility: { type: String, enum: ['undetermined', 'feasible', 'not_feasible'], default: 'undetermined' },
   committeeDate: String,
+  committeeNote: String,
   managerNotificationSentAt: String,
   managerNotificationError: String,
+  managerNotificationAttempts: Number,
   statusNotificationAttemptedAt: String,
   statusNotificationSentAt: String,
   statusNotificationError: String,
+  submissionFingerprint: { type: String, select: false },
+  attachment: {
+    filename: String,
+    contentType: String,
+    size: Number,
+    data: { type: Buffer, select: false }
+  },
   classification: String,
   title: String,
   currentState: String,
@@ -683,7 +721,7 @@ const suggestionSchema = new mongoose.Schema({
     rank: String,
     serviceType: String
   },
-  history: [{ date: String, status: String, note: String, emailSent: Boolean, emailError: String, emailAttemptedAt: String }]
+  history: [{ date: String, status: String, note: String, emailSent: Boolean, emailError: String, emailAttemptedAt: String, actorId: String, actorUsername: String }]
 }, { timestamps: true });
 
 const Suggestion = mongoose.model('Suggestion', suggestionSchema);
@@ -698,6 +736,17 @@ const adminSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 const Admin = mongoose.model('Admin', adminSchema);
+
+const adminAuditSchema = new mongoose.Schema({
+  date: { type: String, required: true },
+  action: { type: String, required: true },
+  suggestionId: String,
+  actorId: String,
+  actorUsername: String,
+  details: String
+}, { timestamps: true });
+
+const AdminAudit = mongoose.model('AdminAudit', adminAuditSchema);
 
 // One-time codes live in their own (new) collection; only an HMAC of the code is stored.
 const soldierOtpSchema = new mongoose.Schema({
@@ -739,20 +788,24 @@ const ALLOWED_DUPLICATE_DECISIONS = new Set([
   'suspected', 'confirmed_duplicate', 'improved_version', 'not_duplicate'
 ]);
 
+// בודקת שהערך הוא אובייקט רגיל ולא מערך או null. מחזירה boolean לשימוש באימות בקשות.
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+// מוודאת שהאובייקט מכיל רק שמות שדות מורשים. מחזירה boolean ואינה משנה את האובייקט.
 function hasOnlyFields(value, allowedFields) {
   return Object.keys(value).every((key) => allowedFields.has(key));
 }
 
+// בודקת מחרוזת לפי אורך ותנאי חובה ומחזירה true/false. משמשת בקבלת טפסים ובאימות נתוני מנהל.
 function validText(value, maxLength, required = false) {
   return typeof value === 'string'
     && value.length <= maxLength
     && (!required || value.trim().length > 0);
 }
 
+// מאמתת את כל שדות הצעת ייעול, כולל פרטי החייל, תחום, יחידה ותיוק אפשרי. מחזירה הודעת שגיאה או null; אינה שומרת נתונים.
 function validateSuggestionPayload(body) {
   if (!isRecord(body) || !hasOnlyFields(body, ALLOWED_SUGGESTION_FIELDS)) {
     return 'מבנה נתוני ההצעה אינו תקין.';
@@ -818,6 +871,16 @@ function validateSuggestionPayload(body) {
   return null;
 }
 
+// מוסיפה רשומת היסטוריה להצעה וכוללת את מזהה ושם המשתמש המבצע. מקבלת מסמך הצעה, בקשת מנהל ופרטי רשומה; אינה שולחת מייל.
+function appendManagerHistory(suggestion, req, entry) {
+  suggestion.history.push({
+    ...entry,
+    actorId: req.user?.id || '',
+    actorUsername: req.user?.username || ''
+  });
+}
+
+// מאמתת בקשת שינוי סטטוס והערה אופציונלית. מחזירה הודעת שגיאה או null ואינה מבצעת עדכון בפני עצמה.
 function validateStatusPayload(body) {
   if (!isRecord(body) || !hasOnlyFields(body, new Set(['status', 'note']))) {
     return 'מבנה בקשת עדכון הסטטוס אינו תקין.';
@@ -831,8 +894,18 @@ function validateStatusPayload(body) {
   return null;
 }
 
+// מאמתת שההחלטה היא אחת מערכי ישימות המורשים. מחזירה הודעת שגיאה או null ואינה שומרת במסד.
+function validateFeasibilityPayload(body) {
+  if (!isRecord(body) || !hasOnlyFields(body, new Set(['feasibility']))
+    || !['undetermined', 'feasible', 'not_feasible'].includes(body.feasibility)) {
+    return 'יש לבחור החלטת ישימות תקינה.';
+  }
+  return null;
+}
+
+// מאמתת החלטת הצגה לוועדה, תאריך והערה. מחזירה שגיאה מתאימה או null ואינה משנה את ההצעה.
 function validateCommitteePayload(body) {
-  if (!isRecord(body) || !hasOnlyFields(body, new Set(['displayInCommittee', 'committeeDate']))) {
+  if (!isRecord(body) || !hasOnlyFields(body, new Set(['displayInCommittee', 'committeeDate', 'committeeNote']))) {
     return 'מבנה בקשת הוועדה אינו תקין.';
   }
   if (typeof body.displayInCommittee !== 'boolean') {
@@ -840,6 +913,9 @@ function validateCommitteePayload(body) {
   }
   if (body.committeeDate !== undefined && typeof body.committeeDate !== 'string') {
     return 'תאריך הוועדה חייב להיות תאריך תקין.';
+  }
+  if (body.committeeNote !== undefined && !validText(body.committeeNote, 2000)) {
+    return 'הערת הוועדה חייבת להיות טקסט באורך של עד 2000 תווים.';
   }
   if (body.committeeDate) {
     const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(body.committeeDate)
@@ -856,6 +932,7 @@ function validateCommitteePayload(body) {
   return null;
 }
 
+// מאמתת החלטת מנהל לגבי כפילות והערה נלווית. מחזירה הודעת שגיאה או null ואינה מעדכנת רשומה.
 function validateDuplicateReviewPayload(body) {
   if (!isRecord(body) || !hasOnlyFields(body, new Set(['reviewStatus', 'reviewNote']))) {
     return 'מבנה בקשת בדיקת הכפילות אינו תקין.';
@@ -869,16 +946,19 @@ function validateDuplicateReviewPayload(body) {
   return null;
 }
 
+// מקבלת קוד, תעודת זהות ודוא״ל ומחזירה גיבוב HMAC עבור אחסון בטוח. אינה שומרת את הקוד המקורי.
 function hashOtp(code, idNumber, email) {
   return crypto.createHmac('sha256', JWT_SECRET).update(`${idNumber}:${email}:${code}`).digest('hex');
 }
 
+// משווה שני גיבובים בצורה מוגנת לזמן ומחזירה boolean. משתמשת בעיקר לאימות קוד OTP.
 function hashesMatch(a, b) {
   const bufA = Buffer.from(a, 'hex');
   const bufB = Buffer.from(b, 'hex');
   return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 }
 
+// בונה הודעת OTP עם קוד חד-פעמי לכתובת החייל ומחזירה object דואר. אינה שולחת את המייל.
 function buildOtpEmail(email, code) {
   return {
     from: createMailFrom(),
@@ -889,6 +969,7 @@ function buildOtpEmail(email, code) {
   };
 }
 
+// יוצר חשבון מנהל ברירת מחדל רק כאשר הגדרות סביבת הריצה מספקות שם וסיסמה. פונקציית הפעלה בשרת, ואינה משמשת למסד דמה אוטומטי.
 async function ensureDefaultAdmin() {
   const username = (process.env.ADMIN_USERNAME || 'admin').trim();
   const rawPassword = process.env.ADMIN_PASSWORD || '';
@@ -908,6 +989,7 @@ async function ensureDefaultAdmin() {
   console.log('Default admin account created successfully.');
 }
 
+// נתיב בדיקת תקינות: מחזיר מצב חיבור למסד ללא שינוי נתונים. פומלץ עבור בדיקות סביבה.
 app.get('/api/health', async (req, res) => {
   const mongoConnected = mongoose.connection.readyState === 1;
 
@@ -926,6 +1008,7 @@ app.get('/api/health', async (req, res) => {
 
 // Soldier proves ownership with a one-time code sent to the email saved on the suggestion.
 // The response is identical whether or not the ID exists, so neither IDs nor emails leak.
+// נתיב בקשת OTP: מקבל תעודת זהות, מאמת מגבלה ושולח קוד לדואר השמור בלבד. שומר hash OTP ולא את הקוד המקורי.
 app.post('/api/suggestions/otp/request', async (req, res) => {
   const genericReply = { message: 'If suggestions exist for this ID with a valid email, a code was sent.' };
 
@@ -975,6 +1058,7 @@ app.post('/api/suggestions/otp/request', async (req, res) => {
   }
 });
 
+// נתיב אימות OTP: מקבל תעודת זהות וקוד, בודק ניסיונות/תפוגה ומחזיר רק הצעות משויכות; אינו מאשר חשבון מנהל.
 app.post('/api/suggestions/otp/verify', async (req, res) => {
   try {
     const idNumber = typeof req.body?.idNumber === 'string' ? req.body.idNumber.trim() : '';
@@ -1018,6 +1102,7 @@ app.post('/api/suggestions/otp/verify', async (req, res) => {
   }
 });
 
+// נתיב מאומת CSRF למנהל: מחזיר אסימון ומגדיר עוגייה, ללא שמירת הצעה או שינוי מסד.
 app.get('/api/admin/csrf', requireAuth, requireAdmin, (req, res) => {
   const csrfToken = req.cookies?.[CSRF_COOKIE_NAME] || crypto.randomBytes(32).toString('hex');
   res.cookie(CSRF_COOKIE_NAME, csrfToken, {
@@ -1029,6 +1114,7 @@ app.get('/api/admin/csrf', requireAuth, requireAdmin, (req, res) => {
   res.json({ csrfToken });
 });
 
+// נתיב התחברות מנהל: מאמת שם, סיסמה ונעילה, מעדכן ניסיון/כניסה ושומר cookie/JWT. אינו משנה הצעות.
 app.post('/api/admin/login', async (req, res) => {
   try {
     if (!isRecord(req.body) || !hasOnlyFields(req.body, new Set(['username', 'password']))) {
@@ -1082,15 +1168,18 @@ app.post('/api/admin/login', async (req, res) => {
   }
 });
 
+// נתיב אימות סשן מנהל: בודק JWT/הרשאה ומחזיר authenticated או שגיאת הרשאה.
 app.get('/api/admin/session', requireAuth, requireAdmin, (req, res) => {
   res.json({ authenticated: true, user: { username: req.user.username, role: req.user.role } });
 });
 
+// נתיב יציאה: מנקה עוגיות התחברות ו-CSRF ולא נוגע לנתונים או להיסטוריה.
 app.post('/api/admin/logout', (req, res) => {
   clearAuthCookies(res);
   res.json({ message: 'Logged out.' });
 });
 
+// נתיב שליפת הצעות למנהל: דורש אימות ומחזיר רשומות ממיון; קריאה בלבד בניגוד לפעולות עדכון.
 app.get('/api/admin/suggestions', requireAuth, requireAdmin, async (req, res) => {
   try {
     const suggestions = await Suggestion.find().sort({ createdAt: -1 });
@@ -1101,6 +1190,27 @@ app.get('/api/admin/suggestions', requireAuth, requireAdmin, async (req, res) =>
   }
 });
 
+// נתיב הורדת מסמך לצורך מנהל: מאמת הרשאה ומחזיר את הקובץ הבינרי לפי מזהה הצעה.
+app.get('/api/admin/suggestions/:id/attachment', requireAuth, requireAdmin, async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+    return res.status(400).json({ error: 'מזהה ההצעה אינו תקין.' });
+  }
+  try {
+    const suggestion = await Suggestion.findById(req.params.id).select('+attachment.data');
+    if (!suggestion?.attachment?.data) {
+      return res.status(404).json({ error: 'לא נמצא מסמך מצורף להצעה.' });
+    }
+    res.attachment(suggestion.attachment.filename);
+    res.type(suggestion.attachment.contentType);
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.send(suggestion.attachment.data);
+  } catch (error) {
+    console.error('Failed to retrieve attachment');
+    return res.status(500).json({ error: 'לא ניתן להוריד את המסמך כרגע.' });
+  }
+});
+
+// נתיב פנייה למנהל: מאמת פרטי קשר ושולח דואר אם מוגדר. מחזיר סטטוס הצלחה כללית.
 app.post('/api/contact-manager', async (req, res) => {
   try {
     const { fullName, phone, squadron, notes } = req.body;
@@ -1132,11 +1242,74 @@ app.post('/api/contact-manager', async (req, res) => {
   }
 });
 
-app.post('/api/suggestions', async (req, res) => {
+// בונה תשובת HTTP אחידה להצלחה של הגשת הצעה ומסתירה attachment.data. מקבלת תגובה ורשומה ומחזירה JSON.
+function submissionResponse(res, suggestion) {
+  const publicSuggestion = suggestion.toObject();
+  delete publicSuggestion.managerNotificationError;
+  delete publicSuggestion.submissionFingerprint;
+  if (publicSuggestion.attachment) delete publicSuggestion.attachment.data;
+  const emailSent = Boolean(suggestion.managerNotificationSentAt);
+  return res.status(201).json({
+    ...publicSuggestion,
+    duplicateInfo: suggestion.isDuplicate ? {
+      isDuplicate: true,
+      duplicateOfId: suggestion.duplicateOfId || '',
+      duplicateOfTitle: suggestion.duplicateOfTitle || '',
+      duplicateReason: suggestion.duplicateReason || '',
+      duplicateScore: suggestion.duplicateScore || 0
+    } : { isDuplicate: false },
+    emailSent,
+    emailError: emailSent ? '' : 'לא ניתן לשלוח הודעת עדכון למנהל.',
+    emailAttempts: suggestion.managerNotificationAttempts || 0
+  });
+}
+
+// ממיר ערך payload למחרוזת יציבה לצורך fingerprint של ניסיון השליחה. מחזירה string ולא שומרת נתונים.
+function stableSubmissionValue(value) {
+  if (Array.isArray(value)) return value.map(stableSubmissionValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableSubmissionValue(value[key])]));
+  }
+  return value;
+}
+
+// נתיב הגשת הצעה: מאמת payload וקובץ, מזהה כפילות, מקצה מספר ושומר הצעה ומייל למנהל; מטפל ב-idempotency.
+app.post('/api/suggestions', parseSuggestionRequest, async (req, res) => {
+  let submissionId;
+  let fingerprint;
   try {
     const validationError = validateSuggestionPayload(req.body);
     if (validationError) {
       return res.status(400).json({ error: validationError });
+    }
+
+    const retryKey = req.get('Idempotency-Key');
+    if ((req.is('multipart/form-data') && !retryKey)
+      || (retryKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(retryKey))) {
+      return res.status(400).json({ error: 'מזהה ניסיון השליחה אינו תקין. יש לרענן את הטופס ולנסות שוב.' });
+    }
+
+    let attachment;
+    try {
+      attachment = await validateAttachment(req.file);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+
+    if (retryKey) {
+      submissionId = new mongoose.Types.ObjectId(crypto.createHash('sha256').update(`ideaforce-submission:${retryKey}`).digest('hex').slice(0, 24));
+      fingerprint = crypto.createHash('sha256')
+        .update(JSON.stringify(stableSubmissionValue(req.body)))
+        .update(attachment ? JSON.stringify({ filename: attachment.filename, contentType: attachment.contentType }) : '')
+        .update(attachment?.data || Buffer.alloc(0))
+        .digest('hex');
+      const existing = await Suggestion.findById(submissionId).select('+submissionFingerprint');
+      if (existing) {
+        if (existing.submissionFingerprint !== fingerprint) {
+          return res.status(409).json({ error: 'ניסיון השליחה כבר נקלט עם נתונים אחרים. יש לפתוח הצעה חדשה.' });
+        }
+        return submissionResponse(res, existing);
+      }
     }
 
     const newTitle = req.body.title || '';
@@ -1190,8 +1363,7 @@ app.post('/api/suggestions', async (req, res) => {
       }
     }
 
-    const count = await Suggestion.countDocuments();
-    const newId = `2026-${String(count + 1).padStart(3, '0')}`;
+    const newId = await suggestionNumbers.nextSuggestionId(Suggestion);
     const today = new Date().toLocaleDateString('he-IL');
     const isDuplicate = Boolean(duplicateSuggestion);
     const initialNote = isDuplicate
@@ -1200,6 +1372,8 @@ app.post('/api/suggestions', async (req, res) => {
 
     const newSuggestion = new Suggestion({
       ...req.body,
+      ...(submissionId ? { _id: submissionId, submissionFingerprint: fingerprint } : {}),
+      ...(attachment ? { attachment } : {}),
       id: newId,
       date: today,
       isDuplicate,
@@ -1254,24 +1428,26 @@ app.post('/api/suggestions', async (req, res) => {
 
     newSuggestion.managerNotificationSentAt = emailSent ? new Date().toISOString() : '';
     newSuggestion.managerNotificationError = emailSent ? '' : emailError;
+    newSuggestion.managerNotificationAttempts = emailAttempts;
     await newSuggestion.save();
 
-    const publicSuggestion = newSuggestion.toObject();
-    delete publicSuggestion.managerNotificationError;
-
-    res.status(201).json({
-      ...publicSuggestion,
-      duplicateInfo,
-      emailSent,
-      emailError: emailSent ? '' : 'לא ניתן לשלוח הודעת עדכון למנהל.',
-      emailAttempts
-    });
+    return submissionResponse(res, newSuggestion);
   } catch (err) {
+    if (err?.code === 11000 && submissionId && fingerprint) {
+      try {
+        const existing = await Suggestion.findById(submissionId).select('+submissionFingerprint');
+        if (existing?.submissionFingerprint === fingerprint) return submissionResponse(res, existing);
+        return res.status(409).json({ error: 'ניסיון השליחה כבר נקלט עם נתונים אחרים. יש לפתוח הצעה חדשה.' });
+      } catch (lookupError) {
+        console.error('Failed to confirm submission retry');
+      }
+    }
     console.error(err);
-    res.status(500).json({ error: 'Failed to save' });
+    return res.status(500).json({ error: 'שמירת ההצעה נכשלה. ניתן לנסות שוב.' });
   }
 });
 
+// נתיב שינוי סטטוס: דורש מנהל ו-CSRF, שומר סטטוס והיסטוריה עם המבצע ושולח מייל לחייל אם כתובתו תקינה.
 app.patch('/api/admin/suggestions/:id/status', requireAuth, requireAdmin, requireAdminCsrf, async (req, res) => {
   try {
     const validationError = validateStatusPayload(req.body);
@@ -1286,8 +1462,13 @@ app.patch('/api/admin/suggestions/:id/status', requireAuth, requireAdmin, requir
       return res.status(404).json({ error: 'Not found' });
     }
 
+    // אישור סופי דורש החלטת ישימות חיובית. הצעה חדשה מותרת ללא החלטה; ערכי היסטוריה ישנים אינם משתנים.
+    if (status === 'מאושר' && suggestion.feasibility !== 'feasible') {
+      return res.status(409).json({ error: 'יש לקבוע תחילה שההצעה ישימה לפני אישורה.' });
+    }
+
     suggestion.status = status;
-    suggestion.history.push({
+    appendManagerHistory(suggestion, req, {
       date: new Date().toISOString(),
       status,
       note: note || 'עדכון מנהל'
@@ -1332,13 +1513,31 @@ app.patch('/api/admin/suggestions/:id/status', requireAuth, requireAdmin, requir
   }
 });
 
+// נתיב ישימות: דורש הרשאת מנהל, מאמת החלטה ושומר אותה והיסטוריה עם המבצע ללא שינוי סטטוס אוטומטי.
+app.patch('/api/admin/suggestions/:id/feasibility', requireAuth, requireAdmin, requireAdminCsrf, async (req, res) => {
+  try {
+    const validationError = validateFeasibilityPayload(req.body);
+    if (validationError) return res.status(400).json({ error: validationError });
+    const suggestion = await Suggestion.findOne({ id: req.params.id });
+    if (!suggestion) return res.status(404).json({ error: 'Not found' });
+    const labels = { undetermined: 'טרם נקבע', feasible: 'ישימה', not_feasible: 'אינה ישימה' };
+    suggestion.feasibility = req.body.feasibility;
+    appendManagerHistory(suggestion, req, { date: new Date().toISOString(), status: suggestion.status, note: `החלטת ישימות: ${labels[suggestion.feasibility]}` });
+    await suggestion.save();
+    return res.json(suggestion);
+  } catch (error) {
+    return res.status(500).json({ error: 'שמירת החלטת הישימות נכשלה.' });
+  }
+});
+
+// נתיב החלטת ועדה: שומר הצגה, תאריך והערה בהצעה ובהיסטוריה עם המבצע; אינו שולח הזמנה בדואר.
 app.patch('/api/admin/suggestions/:id/committee', requireAuth, requireAdmin, requireAdminCsrf, async (req, res) => {
   try {
     const validationError = validateCommitteePayload(req.body);
     if (validationError) {
       return res.status(400).json({ error: validationError });
     }
-    const { displayInCommittee, committeeDate } = req.body;
+    const { displayInCommittee, committeeDate, committeeNote } = req.body;
 
     const suggestion = await Suggestion.findOne({ id: req.params.id });
 
@@ -1346,14 +1545,20 @@ app.patch('/api/admin/suggestions/:id/committee', requireAuth, requireAdmin, req
       return res.status(404).json({ error: 'Not found' });
     }
 
+    // הצגה בוועדה מחייבת החלטת ישימות קיימת. ההצעה נשארת ללא החלטה עד שהוועדה בוחרת.
+    if (displayInCommittee && (!suggestion.feasibility || suggestion.feasibility === 'undetermined')) {
+      return res.status(409).json({ error: 'יש לקבוע תחילה החלטת ישימות לפני הצגת ההצעה בוועדה.' });
+    }
+
     suggestion.displayInCommittee = Boolean(displayInCommittee);
     suggestion.committeeDate = suggestion.displayInCommittee ? (committeeDate || '') : '';
-    suggestion.history.push({
+    if (committeeNote !== undefined) suggestion.committeeNote = committeeNote.trim();
+    appendManagerHistory(suggestion, req, {
       date: new Date().toISOString(),
       status: suggestion.status,
-      note: suggestion.displayInCommittee
+      note: (suggestion.displayInCommittee
         ? `סומן להצגה בוועדת ייעול${suggestion.committeeDate ? ` בתאריך ${suggestion.committeeDate}` : ''}`
-        : 'הוסר מהצגה בוועדת ייעול'
+        : 'הוסר מהצגה בוועדת ייעול') + (committeeNote !== undefined && suggestion.committeeNote ? ` | הערת ועדה: ${suggestion.committeeNote}` : '')
     });
 
     await suggestion.save();
@@ -1364,6 +1569,7 @@ app.patch('/api/admin/suggestions/:id/committee', requireAuth, requireAdmin, req
   }
 });
 
+// נתיב החלטת כפילות: מאמת מנהל, קובע isDuplicate ומוסיף החלטה והערה והיסטוריה עם המבצע.
 app.patch('/api/admin/suggestions/:id/duplicate-review', requireAuth, requireAdmin, requireAdminCsrf, async (req, res) => {
   try {
     const validationError = validateDuplicateReviewPayload(req.body);
@@ -1388,7 +1594,7 @@ app.patch('/api/admin/suggestions/:id/duplicate-review', requireAuth, requireAdm
       suggestion.isDuplicate = true;
     }
 
-    suggestion.history.push({
+    appendManagerHistory(suggestion, req, {
       date: new Date().toISOString(),
       status: suggestion.status,
       note: `Duplicate review: ${reviewStatus}${reviewNote ? ` | ${reviewNote}` : ''}`
@@ -1403,6 +1609,7 @@ app.patch('/api/admin/suggestions/:id/duplicate-review', requireAuth, requireAdm
   }
 });
 
+// נתיב מחיקה למנהל: מאמת הרשאות ומוחק הצעה; מוסיף רשומת audit נפרדת עם המבצע ואינו משנה היסטוריית הצעה קיימת.
 app.delete('/api/admin/suggestions/:id', requireAuth, requireAdmin, requireAdminCsrf, async (req, res) => {
   try {
     const { id } = req.params;
@@ -1413,6 +1620,14 @@ app.delete('/api/admin/suggestions/:id', requireAuth, requireAdmin, requireAdmin
     }
 
     if (result) {
+      await AdminAudit.create({
+        date: new Date().toISOString(),
+        action: 'delete-suggestion',
+        suggestionId: result.id || String(result._id),
+        actorId: req.user?.id || '',
+        actorUsername: req.user?.username || '',
+        details: `Deleted suggestion ${result.title || ''}`.trim()
+      });
       return res.json({ message: 'Deleted' });
     }
 
@@ -1423,6 +1638,7 @@ app.delete('/api/admin/suggestions/:id', requireAuth, requireAdmin, requireAdmin
   }
 });
 
+// נתיב catch-all: מחזיר את index.html של הלקוח עבור ניווטי React; מחזיר 404 אם build אינו קיים.
 app.get(/.*/, (req, res) => {
   const indexPath = path.join(buildPath, 'index.html');
 
@@ -1433,7 +1649,7 @@ app.get(/.*/, (req, res) => {
   }
 });
 
-module.exports = { app, Suggestion, Admin, SoldierOtp, setMailSender, ensureDefaultAdmin };
+module.exports = { app, Suggestion, Admin, AdminAudit, SoldierOtp, setMailSender, ensureDefaultAdmin };
 
 if (require.main === module) {
   assertJwtSecretConfigured();

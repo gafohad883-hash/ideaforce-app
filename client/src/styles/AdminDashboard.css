@@ -119,14 +119,14 @@
 }
 
 .admin-filters-card {
-  align-items: center;
+  align-items: end;
   background: #fff;
   border: 1px solid #dbe7f3;
   border-radius: 24px;
   box-shadow: 0 16px 34px rgba(15, 23, 42, 0.08);
   display: grid;
   gap: 12px;
-  grid-template-columns: minmax(260px, 1.8fr) repeat(2, minmax(180px, 0.8fr)) auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0 auto 18px;
   max-width: 1220px;
   padding: 20px;
@@ -135,7 +135,8 @@
 .admin-search,
 .admin-filter,
 .modal-status-select,
-.duplicate-note-input {
+.duplicate-note-input,
+.status-note-input {
   border: 1px solid #cfdae6;
   border-radius: 14px;
   font-family: inherit;
@@ -146,7 +147,41 @@
 .admin-filter,
 .modal-status-select {
   min-height: 50px;
+  min-width: 0;
   padding: 0 14px;
+}
+
+.admin-date-filter {
+  color: #334e68;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.88rem;
+  font-weight: 700;
+  gap: 6px;
+  min-width: 0;
+}
+
+.admin-reset-filters {
+  background: #f4f8fc;
+  border: 1px solid #d7e3f0;
+  border-radius: 14px;
+  color: #17324d;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 800;
+  min-height: 50px;
+  padding: 0 14px;
+}
+
+.admin-filter-error {
+  color: #b91c1c;
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.excel-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .results-pill {
@@ -459,12 +494,17 @@
   border-color: #ecd48e;
 }
 
-.duplicate-note-input {
+.duplicate-note-input,
+.status-note-input {
   margin-top: 12px;
   min-height: 100px;
   padding: 12px;
   resize: vertical;
   width: 100%;
+}
+
+.status-note-input {
+  margin: 0 0 12px;
 }
 
 .duplicate-save-btn,
@@ -593,13 +633,23 @@
     flex-direction: column;
   }
 
+  .modal-grid {
+    align-content: start;
+    overflow-y: auto;
+  }
+
+  .modal-section,
+  .modal-sidebar {
+    overflow: visible;
+  }
+
   .admin-summary-grid,
   .admin-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .admin-filters-card {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -610,7 +660,8 @@
 
   .admin-summary-grid,
   .admin-card-grid,
-  .admin-card-footer {
+  .admin-card-footer,
+  .admin-filters-card {
     grid-template-columns: 1fr;
     flex-direction: column;
   }

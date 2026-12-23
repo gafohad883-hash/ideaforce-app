@@ -5,6 +5,7 @@ import AppToast from '../components/AppToast';
 import '../styles/SoldierSuggestions.css';
 
 // מסך ההצעות של החייל כולל איתור לפי תעודת זהות, חיפוש, סינון ומעבר לפרטי ההצעה.
+// מסך אותנטיקציית OTP למציאת הצעות אישיות; מציג בקשת קוד, הזנת קוד ורשימה מאומתת.
 function SoldierSuggestions() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -21,6 +22,7 @@ function SoldierSuggestions() {
   const [toast, setToast] = useState({ message: '', tone: 'info' });
 
   // מחזיר את המסך בדיוק למצב שבו החייל עזב אותו לפני כניסה לפרטי הצעה.
+// useEffect מפעיל טיימר ספירה לאחור לקוד OTP לפי זמן סיום ב-state/מסך. אינו שולח מייל או משנה מסד.
   useEffect(() => {
     const restoreState = location.state?.restoreState;
 
@@ -40,6 +42,7 @@ function SoldierSuggestions() {
   }, [location.pathname, location.state, navigate]);
 
   // שולח קוד אימות חד-פעמי לכתובת הדוא"ל שנשמרה בהצעה (הכתובת לא מוצגת למשתמש).
+// מטפל בבקשה לקוד OTP: מאמת תעודת זהות ושולח בקשה לשרת. מגיב לשגיאות וביצוע מוצלח.
   const handleRequestCode = async () => {
     if (inputId.length !== 9) {
       setToast({ message: 'נא להזין תעודת זהות תקינה (9 ספרות).', tone: 'error' });
@@ -74,6 +77,7 @@ function SoldierSuggestions() {
   };
 
   // מאמת את הקוד ומחזיר רק את ההצעות שהוגשו עם אותה כתובת דוא"ל.
+// מאמת קוד OTP מול השרת ומחזיר רק הצעות משויכות; מקבל קלט state ואינו אוסף נתונים ישירות מהדפדפן.
   const handleSearch = async () => {
     if (inputId.length !== 9 || inputCode.length !== 6) {
       setToast({ message: 'נא להזין תעודת זהות וקוד אימות בן 6 ספרות.', tone: 'error' });
@@ -106,6 +110,7 @@ function SoldierSuggestions() {
   };
 
   // ממפה סטטוס למחלקת עיצוב כדי לשמור על תגי סטטוס אחידים וברורים.
+// מתרגמת סטטוס למחלקת צבע לרשימת החייל. מקבלת מחרוזת ומחזירה שם מחלקה.
   const getStatusClass = (status) => {
     switch (status) {
       case 'מאושר':
@@ -120,6 +125,7 @@ function SoldierSuggestions() {
   };
 
   // ממיר תאריך גולמי לפורמט קריא בעברית עבור המסך.
+// ממירה תאריך לתצוגה בעברית עבור כרטיסי הצעה. מחזירה מחרוזת או '-'.
   const formatDate = (dateValue) => {
     if (!dateValue) return '-';
     const parsedDate = new Date(dateValue);
@@ -130,6 +136,7 @@ function SoldierSuggestions() {
   };
 
   // מחלץ את תאריך העדכון האחרון מתוך ההיסטוריה או מנתוני ההצעה.
+// מוצאת תאריך עדכון אחרון מההיסטוריה או updatedAt ומחזירה ערך תצוגה. אינה משמרת נתונים.
   const getLastUpdateDate = (item) => {
     if (item.history && item.history.length > 0) {
       return item.history[item.history.length - 1]?.date || item.updatedAt || item.date;
@@ -186,6 +193,7 @@ function SoldierSuggestions() {
   }, [suggestions, titleSearch, statusFilter, domainFilter, sortBy]);
 
   // פותח את פרטי ההצעה ושומר את מצב המסך כדי לחזור אליו בדיוק אחר כך.
+// מטפל בלחיצה בכרטיס הצעה ומעביר למסך פרטים עם אובייקט ההצעה המאומת ב-state.
   const openSuggestionDetails = (item) => {
     navigate('/my-suggestions/details', {
       state: {

@@ -13,6 +13,7 @@ const jwt = require('jsonwebtoken');
 
 const { app, Suggestion, Admin, SoldierOtp, setMailSender } = require('../server');
 const { hashPassword } = require('../auth');
+const suggestionNumbers = require('../suggestion-numbers');
 
 const SECRET = process.env.JWT_SECRET;
 const CSRF = 'csrf-token-for-tests';
@@ -37,6 +38,7 @@ Suggestion.findOne = async () => null;
 
 // In-memory stand-in for the OTP collection (real collection is exercised in the isolated E2E run).
 let otpStore = [];
+// עוזרת לבדיקות לאמת שהפריטים מקבילים לשאילתה, כולל גיבורים вложים ו-$gte.
 const matches = (item, query) => Object.entries(query).every(([key, cond]) => {
   if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
     if ('$gte' in cond) return item[key] >= cond.$gte;
@@ -62,14 +64,17 @@ setMailSender(async (mail) => {
   return { success: true, error: '' };
 });
 
+// מאפסת מערכי בדיקה של OTP ומייל לפני כל תרחיש, ללא מסד אמיתי.
 const resetOtpState = () => {
   otpStore = [];
   sentMail = [];
   mailShouldFail = false;
 };
+// מוצאת את הקוד בן שש ספרות מהודעת המייל האחרונה באוסף הבדיקה.
 const lastCode = () => sentMail[sentMail.length - 1].text.match(/\b\d{6}\b/)[0];
 
 let ipCounter = 0;
+// מריצה בקשת POST JSON לשרת בדיקה ומחזירה Response. מקבלת נתיב, גוף וכותרות אופציונליות.
 const postJson = (route, body, headers = {}) => fetch(`${base}${route}`, {
   method: 'POST',
   // Distinct client IP per call keeps the per-IP rate limiters out of the way (trust proxy is on).
@@ -88,10 +93,12 @@ test.before(async () => {
 
 test.after(() => server.close());
 
+// בונה JWT בדיקה עם payload מנהל/תפקיד לפי פרמטרים. אינה משתמשת בסיסמה או במסד.
 const adminToken = (overrides = {}, options = { expiresIn: '1h' }) => jwt.sign(
   { id: '1', username: 'admin', role: 'admin', ...overrides }, SECRET, options
 );
 
+// מייצרת מחרוזת Cookie משולבת לאישור התחברות ו-CSRF לבדיקות HTTP.
 const authCookie = (token) => `ideaForceToken=${token}; ideaForceCsrf=${CSRF}`;
 
 test('admin list without login returns 401', async () => {
@@ -127,6 +134,7 @@ test('valid admin can list suggestions', async () => {
   assert.equal((await res.json()).length, DATA.length);
 });
 
+// מחזירה payload תקין להצעת בדיקה עם נתונים פיקטיביים בלבד.
 const validSuggestionPayload = () => ({
   classification: 'בלמ"ס',
   title: 'הצעת בדיקה תקינה',
@@ -169,15 +177,27 @@ test('public suggestion rejects missing, malformed, oversized, and disallowed in
   }
 });
 
+test('public suggestion rejects an attachment larger than 5 MiB', async () => {
+  const form = new FormData();
+  form.append('payload', JSON.stringify(validSuggestionPayload()));
+  form.append('attachment', new Blob([Buffer.alloc(5 * 1024 * 1024 + 1)], { type: 'application/pdf' }), 'large.pdf');
+  const response = await fetch(`${base}/api/suggestions`, { method: 'POST', body: form });
+  assert.equal(response.status, 413);
+  assert.ok((await response.json()).error);
+});
+
 test('admin update routes reject disallowed values and wrong types with 400', async () => {
   const cookie = authCookie(adminToken());
   const headers = { Cookie: cookie, 'X-CSRF-Token': CSRF };
   const cases = [
     ['/api/admin/suggestions/2026-001/status', { status: 'new' }],
     ['/api/admin/suggestions/2026-001/status', { status: 'מאושר', note: { $ne: '' } }],
+    ['/api/admin/suggestions/2026-001/status', { status: 'מאושר', note: 'x'.repeat(2001) }],
+    ['/api/admin/suggestions/2026-001/feasibility', { feasibility: 'unknown' }],
     ['/api/admin/suggestions/2026-001/committee', { displayInCommittee: 'false' }],
     ['/api/admin/suggestions/2026-001/committee', { displayInCommittee: true, committeeDate: 'not-a-date' }],
     ['/api/admin/suggestions/2026-001/committee', { displayInCommittee: true, committeeDate: '2026-02-31' }],
+    ['/api/admin/suggestions/2026-001/committee', { displayInCommittee: true, committeeNote: { $ne: '' } }],
     ['/api/admin/suggestions/2026-001/duplicate-review', { reviewStatus: 'auto_reject' }],
     ['/api/admin/suggestions/2026-001/duplicate-review', { reviewStatus: 'not_duplicate', reviewNote: { $ne: '' } }]
   ];
@@ -211,6 +231,30 @@ test('mutating admin routes reject missing and wrong CSRF with 403, unauthentica
   assert.equal((await fetch(url, init({ Cookie: authCookie(adminToken()), 'X-CSRF-Token': 'wrong' }))).status, 403);
   // Correct CSRF passes the guards and reaches the handler (stub finds nothing -> 404).
   assert.equal((await fetch(url, init({ Cookie: authCookie(adminToken()), 'X-CSRF-Token': CSRF }))).status, 404);
+});
+
+test('committee invitation endpoint is unavailable', async () => {
+  const headers = { 'Content-Type': 'application/json', Cookie: authCookie(adminToken()), 'X-CSRF-Token': CSRF };
+  const response = await fetch(`${base}/api/admin/suggestions/2026-001/committee-invitation`, { method: 'POST', headers, body: '{}' });
+  assert.equal(response.status, 404);
+});
+
+test('approval and committee display require a feasibility decision', async () => {
+  const cookie = authCookie(adminToken());
+  const headers = { Cookie: cookie, 'X-CSRF-Token': CSRF, 'Content-Type': 'application/json' };
+  const originalFindOne = Suggestion.findOne;
+  try {
+    Suggestion.findOne = async () => ({ id: '2026-001', feasibility: 'undetermined', status: 'בהמתנה', history: [], save: async () => {} });
+    const approval = await fetch(`${base}/api/admin/suggestions/2026-001/status`, { method: 'PATCH', headers, body: JSON.stringify({ status: 'מאושר' }) });
+    assert.equal(approval.status, 409);
+    const committee = await fetch(`${base}/api/admin/suggestions/2026-001/committee`, { method: 'PATCH', headers, body: JSON.stringify({ displayInCommittee: true, committeeDate: '2027-01-15', committeeNote: '' }) });
+    assert.equal(committee.status, 409);
+    Suggestion.findOne = async () => ({ id: '2026-001', feasibility: 'feasible', status: 'בהמתנה', history: [], save: async () => {} });
+    const allowedApproval = await fetch(`${base}/api/admin/suggestions/2026-001/status`, { method: 'PATCH', headers, body: JSON.stringify({ status: 'מאושר' }) });
+    assert.equal(allowedApproval.status, 200);
+  } finally {
+    Suggestion.findOne = originalFindOne;
+  }
 });
 
 test('delete without auth returns 401', async () => {
@@ -259,9 +303,9 @@ test('login rejects malformed and oversized credentials with 400 before querying
 });
 
 test('public suggestion response masks SMTP configuration errors', async () => {
-  const originalCountDocuments = Suggestion.countDocuments;
+  const originalNextSuggestionId = suggestionNumbers.nextSuggestionId;
   const originalSave = Suggestion.prototype.save;
-  Suggestion.countDocuments = async () => 0;
+  suggestionNumbers.nextSuggestionId = async () => '2026-001';
   Suggestion.prototype.save = async function save() { this.id = '2026-001'; this._id = 'test-id'; };
   mailShouldFail = true;
   try {
@@ -272,7 +316,7 @@ test('public suggestion response masks SMTP configuration errors', async () => {
     assert.ok(!JSON.stringify(result).includes('smtp down'));
     assert.ok(!JSON.stringify(result).includes('manager@example.invalid'));
   } finally {
-    Suggestion.countDocuments = originalCountDocuments;
+    suggestionNumbers.nextSuggestionId = originalNextSuggestionId;
     Suggestion.prototype.save = originalSave;
     mailShouldFail = false;
   }

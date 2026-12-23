@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import '../styles/NewSuggestion.css';
 
+// רכיב שלב 1 בהגשת הצעה: אוסף פרטי החייל, מאמת שדות בסיסיים ומעביר למסך פרטי ההצעה.
 function NewSuggestion() {
   const navigate = useNavigate();
   
@@ -16,10 +17,12 @@ function NewSuggestion() {
 
   const [error, setError] = useState('');
 
+// מטפל בשינוי שדה בטופס ומעדכן את אובייקט פרטי החייל ב-state. אינו שולח לשרת.
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+// בודק שהשדות החובה מלאים ומעביר למסך פרטי ההצעה עם נתוני החייל. מחזירה למצב שגיאה אם חסר מידע.
   const handleNext = () => {
     // ולידציה
     if (!formData.fullName || !formData.idNumber || !formData.phone || !formData.rank || !formData.serviceType || !formData.email) {
